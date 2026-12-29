@@ -2,6 +2,14 @@
 
 # Every response uses the standard envelope:
 # { "message": "...", "error": null | "...", "code": 201, "data": { ... } | null }
+#
+# Customer endpoints require an Agent access token:
+#   1) Run "Login - Agent" below.
+#   2) Copy data.accessToken from the response and paste it into @token.
+#   3) Run the customer requests (they send "Authorization: Bearer {{token}}").
+# Without a token: 401. With an Admin token: 403.
+
+@token = PASTE_AGENT_ACCESS_TOKEN_HERE
 
 ### 1. Add User - Admin (roleId 1). On a fresh database this becomes Id 1.
 POST {{host}}/api/User/AddUser
@@ -25,8 +33,18 @@ Content-Type: application/json
   "roleId": 2
 }
 
-### 3. Add Customer (RegisterCustomer) - agentId = the Agent's User Id (2 on a fresh DB)
+### 3. Login - Agent. Copy data.accessToken into @token at the top of this file.
+POST {{host}}/api/User/Login
+Content-Type: application/json
+
+{
+  "email": "agent1@erecharge.in",
+  "password": "Agent@123"
+}
+
+### 4. Add Customer (RegisterCustomer) - requires Agent token. agentId = the Agent's User Id (2 on a fresh DB).
 POST {{host}}/api/Customer/RegisterCustomer
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -37,8 +55,9 @@ Content-Type: application/json
   "agentId": 2
 }
 
-### 4. Update Customer - PUT api/Customer/UpdateCustomer/1
+### 5. Update Customer - PUT api/Customer/UpdateCustomer/1
 PUT {{host}}/api/Customer/UpdateCustomer/1
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -49,11 +68,14 @@ Content-Type: application/json
   "agentId": 2
 }
 
-### 5. Get All Customers
+### 6. Get All Customers
 GET {{host}}/api/Customer/GetAllCustomer
+Authorization: Bearer {{token}}
 
-### 6. Get Customer By Id
+### 7. Get Customer By Id
 GET {{host}}/api/Customer/GetCustomerById/1
+Authorization: Bearer {{token}}
 
-### 7. Get Customers By Agent - all customers owned by Agent 2
-GET {{host}}/api/Customer/GetCustomerAgentBy/2
+### 8. Get My Customers - agent id is read from the token, so no id is passed in the URL.
+GET {{host}}/api/Customer/GetCustomerAgentBy
+Authorization: Bearer {{token}}

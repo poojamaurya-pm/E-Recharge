@@ -18,6 +18,12 @@ public class UserRepository(AppDbContext db) : IUserRepository
     public Task<User?> GetByIdAsync(int id)
         => db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id);
 
+    /// <summary>Used by login; includes Role so the token can carry the role name.</summary>
+    public Task<User?> GetByEmailAsync(string email)
+        => db.Users.AsNoTracking()
+                   .Include(u => u.Role)
+                   .FirstOrDefaultAsync(u => u.Email == email);
+
     public Task<bool> EmailExistsAsync(string email)
         => db.Users.AnyAsync(u => u.Email == email);
 

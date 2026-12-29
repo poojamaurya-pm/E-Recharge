@@ -8,14 +8,21 @@ This project is a small, focused ASP.NET Core Web API with **two modules**:
 | Customer | Update Customer | `PUT` | `/api/Customer/UpdateCustomer/{id}` |
 | Customer | Get All Customers | `GET` | `/api/Customer/GetAllCustomer` |
 | Customer | Get Customer By Id | `GET` | `/api/Customer/GetCustomerById/{id}` |
-| Customer | Get Customers of an Agent | `GET` | `/api/Customer/GetCustomerAgentBy/{agentId}` |
+| Customer | Get My Customers (agent id from token) | `GET` | `/api/Customer/GetCustomerAgentBy` |
 | User | Add User (Admin / Agent) | `POST` | `/api/User/AddUser` |
+| User | Login (generate JWT access token) | `POST` | `/api/User/Login` |
 
 All endpoints use the same simple flow required for this project:
 
 ```
-Route → Controller → Service (via IService) → Repository (via IRepository) → AppDbContext → SQL Server
+Route → [JWT auth / role check] → Controller → Service (via IService) → Repository (via IRepository) → AppDbContext → SQL Server
 ```
+
+**Authentication in one line:** `POST /api/User/Login` returns a JWT `accessToken`; protected
+requests send `Authorization: Bearer <accessToken>`. `CustomerController` has
+`[Authorize(Roles = "agent")]` (Admin token gets `403`), `UserController` has `[AllowAnonymous]`.
+`GetCustomerAgentBy` takes **no agentId in the URL** — it reads the logged-in agent's `Users.Id`
+from the token (`sub` claim) and returns only that agent's customers.
 
 **Every API response — success or error — uses one standard JSON envelope:**
 
@@ -71,6 +78,7 @@ If anything fails, the **global `ExceptionHandlingMiddleware`** converts the exc
 | Exception thrown | HTTP status | Envelope `message` | Example `error` |
 |---|---|---|---|
 | `BadRequestException` | `400 Bad Request` | `"Bad request."` | User is not an Agent; mobile number invalid |
+| `UnauthorizedException` | `401 Unauthorized` | `"Unauthorized."` | Invalid email or password; inactive account; missing user id in token |
 | `NotFoundException` | `404 Not Found` | `"Resource not found."` | Customer 99 not found. |
 | `ConflictException` | `409 Conflict` | `"Conflict."` | Duplicate email or meter number |
 | `DbUpdateException` | `409 Conflict` | `"Conflict."` | Safety net for unique/FK database constraints |
@@ -81,19 +89,19 @@ the DTOs — and malformed/missing JSON bodies — are caught by `[ApiController
 `400 Bad Request` in the same envelope (`message: "Validation failed."`, joined field errors in `error`).
 
 Framework-level errors that never reach a controller also use the same envelope through
-`UseStatusCodePages`: unknown route / non-numeric id (`404`), wrong HTTP verb (`405`),
-unsupported `Content-Type` (`415`).
+`UseStatusCodePages`: missing/invalid/expired token (`401`), wrong role (`403`), unknown route /
+non-numeric id (`404`), wrong HTTP verb (`405`), unsupported `Content-Type` (`415`).
 
 **Rule of thumb for the viva**
 
 | Layer | Responsibility | Should NOT contain |
 |---|---|---|
-| Controller | Receive HTTP request, call service, wrap result in `ApiResponse` | Business rules, SQL, try/catch blocks |
-| Service | Business rules / validation / normalisation / entity ↔ DTO mapping; throw custom exceptions | SQL, HTTP types, `ApiResponse` |
+| Controller | Receive HTTP request, read claims (`User.FindFirstValue(ClaimTypes.NameIdentifier)`), call service, wrap result in `ApiResponse` | Business rules, SQL, try/catch blocks |
+| Service | Business rules / validation / normalisation / entity ↔ DTO mapping; password check + token call; throw custom exceptions | SQL, HTTP types, `ApiResponse` |
 | Repository | Database operations only (CRUD + queries on entities) | Business rules |
 | Entity model | Data shape of a database table (POCO) | API-only concerns |
 | DTO | Data shape of an HTTP request or response (`ApiResponse`, `*Request`, `*Response`) | Database mapping |
-| Helpers | Small reusable static logic (hashing, cleaning, constants) + exception middleware | Database access |
+| Helpers | Reusable logic (hashing, cleaning, JWT creation, constants) + exception middleware | Database access |
 | Exceptions | Custom exception classes carrying an HTTP status code | Database access, response formatting |
 | DbContext | Map entities ↔ database tables, unique indexes, FKs | Business rules |
 
@@ -104,14 +112,14 @@ unsupported `Content-Type` (`415`).
 ```
 E-Recharge/
 ├── Controllers/
-│   ├── CustomerController.cs             # Customer endpoints (accept/return DTOs)
-│   └── UserController.cs                 # AddUser endpoint
+│   ├── CustomerController.cs             # Customer endpoints, [Authorize(Roles = "agent")]
+│   └── UserController.cs                 # AddUser + Login endpoints, [AllowAnonymous]
 ├── Services/
 │   ├── IService/
 │   │   ├── ICustomerService.cs           # service interface (DTO in, DTO out)
-│   │   └── IUserService.cs
+│   │   └── IUserService.cs               # AddUserAsync, LoginAsync
 │   ├── CustomerService.cs                # customer business rules + mapping
-│   └── UserService.cs                    # user business rules, calls helpers
+│   └── UserService.cs                    # add user, login, token generation
 ├── Repositories/
 │   ├── IRepository/
 │   │   ├── ICustomerRepository.cs        # repository interface (entities)
@@ -125,17 +133,22 @@ E-Recharge/
 │   └── DTOs/                             # API request/response models (NOT tables)
 │       ├── AddUserRequest.cs             # POST AddUser body (plain password)
 │       ├── UserResponse.cs               # user data returned (no PasswordHash)
+│       ├── LoginRequest.cs               # POST Login body (email + password)
+│       ├── LoginResponse.cs              # accessToken, tokenType, expiresAt, role, user
 │       ├── CustomerRequest.cs            # POST Register / PUT Update body
 │       ├── CustomerResponse.cs           # customer data returned
 │       └── ApiResponse.cs                # standard { message, error, code, data } envelope
 ├── Exceptions/                           # custom business exceptions
 │   ├── AppException.cs                   # base exception with StatusCode
 │   ├── BadRequestException.cs            # 400
+│   ├── UnauthorizedException.cs          # 401 (bad login credentials / inactive account)
 │   ├── NotFoundException.cs              # 404
 │   └── ConflictException.cs              # 409
 ├── Helpers/                              # reusable helpers + global error middleware
 │   ├── AppConstants.cs                   # AdminRoleId = 1, AgentRoleId = 2
-│   ├── PasswordHasher.cs                 # PBKDF2 Hash + Verify
+│   ├── PasswordHasher.cs                 # PBKDF2 Hash + Verify (used by AddUser and Login)
+│   ├── JwtSettings.cs                    # Jwt:Key, Issuer, Audience, ExpiryMinutes
+│   ├── JwtTokenHelper.cs                 # GenerateAccessToken -> signed JWT (HS256)
 │   ├── ValidationHelper.cs               # CleanText, CleanUpper, CleanEmail, mobile/password checks
 │   └── ExceptionHandlingMiddleware.cs    # converts exceptions to ApiResponse.Fail(...)
 ├── Data/
@@ -145,10 +158,10 @@ E-Recharge/
 │   ├── 20261229151203_AddUserCustomerAndRoleTables.Designer.cs
 │   └── AppDbContextModelSnapshot.cs
 ├── Properties/launchSettings.json        # http://localhost:5137
-├── appsettings.json                      # SQL Server connection string
-├── E-Recharge.http                       # sample requests in order
-├── Program.cs                            # DI, exception middleware, status code pages, Swagger, EnsureCreated
-└── E-Recharge.csproj                     # EF Core SqlServer, EF Tools, Swashbuckle
+├── appsettings.json                      # SQL Server connection string + Jwt section
+├── E-Recharge.http                       # sample requests in order (includes Login + Bearer token)
+├── Program.cs                            # DI, JWT auth, exception middleware, status code pages, Swagger, EnsureCreated
+└── E-Recharge.csproj                     # EF Core SqlServer, JwtBearer, EF Tools, Swashbuckle
 ```
 
 **Folder rules**
@@ -182,7 +195,9 @@ Namespaces follow the folders:
 | `User` | `Models/` | Admin / Agent login row | Yes → `Users` |
 | `Role` | `Models/` | Admin / Agent lookup row | Yes → `Roles` |
 | `AddUserRequest` | `Models/DTOs/` | Request body for `AddUser` | **No** |
-| `UserResponse` | `Models/DTOs/` | Response for `AddUser` | **No** |
+| `UserResponse` | `Models/DTOs/` | User data returned by AddUser / inside LoginResponse | **No** |
+| `LoginRequest` | `Models/DTOs/` | Request body for `Login` (email + password) | **No** |
+| `LoginResponse` | `Models/DTOs/` | JWT `accessToken`, `tokenType`, `expiresAt`, `role`, `user` | **No** |
 | `CustomerRequest` | `Models/DTOs/` | Request body for Register / Update | **No** |
 | `CustomerResponse` | `Models/DTOs/` | Response data for customer endpoints | **No** |
 | `ApiResponse` | `Models/DTOs/` | Standard envelope wrapping every response (`message`, `error`, `code`, `data`) | **No** |
@@ -240,8 +255,9 @@ public static UserResponse From(User user) => new()
 
 - `CustomerRequest` contains only editable fields (`Name`, `MobileNumber`, `Address`, `MeterNumber`,
   `AgentId`). A client cannot inject `Id`, `CreatedAt` or `IsActive` while registering/updating.
-- `AddUserRequest` accepts a plain `Password`; the entity `User` stores only `PasswordHash`.
-- `UserResponse` hides `PasswordHash` explicitly.
+- `AddUserRequest` and `LoginRequest` accept a plain `Password`; the entity `User` stores only `PasswordHash`.
+- `UserResponse` (and `LoginResponse.User`) hides `PasswordHash` explicitly.
+- `LoginResponse` is the only place the generated JWT `accessToken` is returned.
 - `ApiResponse` gives clients one predictable JSON shape for both success and failure.
 - The API JSON contract can change independently of the database schema.
 
@@ -272,11 +288,12 @@ Used by `AddUserRequest` (`[Range(AppConstants.AdminRoleId, AppConstants.AgentRo
 public static class PasswordHasher
 {
     public static string Hash(string password) { /* PBKDF2-SHA256, 100k iterations, random 16-byte salt */ }
-    public static bool Verify(string password, string storedHash) { /* FixedTimeEquals check, for future login */ }
+    public static bool Verify(string password, string storedHash) { /* FixedTimeEquals check, used by Login */ }
 }
 ```
 
 Stored format: `pbkdf2$100000$<base64 salt>$<base64 hash>`. Plain passwords are never stored.
+`AddUserAsync` uses `Hash`; `LoginAsync` uses `Verify` against the stored hash.
 
 ### `Helpers/ValidationHelper.cs`
 
@@ -296,6 +313,102 @@ Invalid values throw `BadRequestException`, so the global middleware turns them 
 Used by `CustomerService` (trim fields, upper-case meter number, mobile check) and `UserService`
 (trim name, lower-case email, password check).
 
+### `Helpers/JwtSettings.cs`
+
+```csharp
+public class JwtSettings
+{
+    public const string SectionName = "Jwt";
+    public string Key { get; set; } = string.Empty;        // secret signing key (>= 32 chars)
+    public string Issuer { get; set; } = string.Empty;     // "ERechargeAPI"
+    public string Audience { get; set; } = string.Empty;   // "ERechargeClients"
+    public int ExpiryMinutes { get; set; } = 60;           // token lifetime
+}
+```
+
+Bound from `appsettings.json` and registered as a singleton in `Program.cs`; injected into `UserService`.
+
+```json
+"Jwt": {
+  "Key": "ERecharge-Super-Secret-JWT-Signing-Key-Change-This-In-Production-2026!",
+  "Issuer": "ERechargeAPI",
+  "Audience": "ERechargeClients",
+  "ExpiryMinutes": 60
+}
+```
+
+### `Helpers/JwtTokenHelper.cs`
+
+```csharp
+public static (string Token, DateTime ExpiresAt) GenerateAccessToken(
+    User user, string role, JwtSettings settings)
+{
+    var claims = new List<Claim>
+    {
+        new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),          // "sub" = Users.Id
+        new(JwtRegisteredClaimNames.Email, user.Email),                // "email"
+        new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),   // unique token id
+        new(JwtRegisteredClaimNames.UniqueName, user.Name),            // "unique_name"
+        new("role", role)                                              // "role" = "agent" / "admin"
+    };
+
+    var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.Key));
+    var credentials = new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256);
+    DateTime expiresAt = DateTime.UtcNow.AddMinutes(settings.ExpiryMinutes);
+
+    var token = new JwtSecurityToken(
+        issuer: settings.Issuer,
+        audience: settings.Audience,
+        claims: claims,
+        notBefore: DateTime.UtcNow,
+        expires: expiresAt,
+        signingCredentials: credentials);
+
+    return (new JwtSecurityTokenHandler().WriteToken(token), expiresAt);
+}
+```
+
+A generated Agent token decodes to:
+
+```json
+// header
+{ "alg": "HS256", "typ": "JWT" }
+// payload
+{
+  "sub": "2",
+  "email": "agent1@erecharge.in",
+  "jti": "6707f8eb-3576-4d9d-9839-08c200309d37",
+  "unique_name": "Ravi Kumar",
+  "role": "agent",
+  "nbf": 1798557981,
+  "exp": 1798561581,
+  "iss": "ERechargeAPI",
+  "aud": "ERechargeClients"
+}
+```
+
+`role` is lower-cased (`"agent"` / `"admin"`) because `[Authorize(Roles = "agent")]` role matching
+is case-sensitive. `sub` is the `Users.Id`; after validation it is available as
+`ClaimTypes.NameIdentifier`, which `CustomerController.GetCustomerAgentBy` reads directly:
+
+```csharp
+[HttpGet("GetCustomerAgentBy")]
+public async Task<ActionResult<ApiResponse>> GetCustomerAgentBy()
+{
+    // Agent id comes from the "sub" claim of the JWT, not from the URL/body,
+    // so an agent can only fetch their own customers.
+    string? userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+    if (!int.TryParse(userId, out int agentId))
+        throw new UnauthorizedException("User id is missing from the access token.");
+
+    var list = await _customerService.GetCustomerAgentByAsync(agentId);
+    return Ok(ApiResponse.Success(list, "Agent customers fetched successfully."));
+}
+```
+
+Because the agent id comes from the signed token, an agent cannot ask for another agent's
+customers by changing a URL value; there is no `agentId` parameter anymore.
+
 ### Custom Exceptions (`Exceptions/`)
 
 All business exceptions derive from `AppException`, which simply carries an HTTP status code:
@@ -310,6 +423,9 @@ public class AppException : Exception
 public class BadRequestException : AppException   // 400 - invalid input / business rule
 { public BadRequestException(string message) : base(message, 400) { } }
 
+public class UnauthorizedException : AppException // 401 - bad login credentials / inactive account
+{ public UnauthorizedException(string message) : base(message, 401) { } }
+
 public class NotFoundException : AppException     // 404 - record does not exist
 { public NotFoundException(string message) : base(message, 404) { } }
 
@@ -318,8 +434,8 @@ public class ConflictException : AppException     // 409 - duplicate unique valu
 ```
 
 Why custom exceptions instead of `KeyNotFoundException` / `ArgumentException` / `InvalidOperationException`?
-The exception name states the HTTP meaning (`NotFound`, `BadRequest`, `Conflict`), the status code
-lives in one place, and the service layer never needs to know about `HttpContext` or `ApiResponse`.
+The exception name states the HTTP meaning (`NotFound`, `BadRequest`, `Unauthorized`, `Conflict`),
+the status code lives in one place, and the service layer never needs to know about `HttpContext` or `ApiResponse`.
 For the viva: this is a simple application of the **exception hierarchy** concept; every subclass is
 caught by the single `catch (AppException ex)` block.
 
@@ -381,7 +497,7 @@ public async Task InvokeAsync(HttpContext context)
     {
         await next(context);
     }
-    catch (AppException ex)           // BadRequestException (400), NotFoundException (404), ConflictException (409)
+    catch (AppException ex)           // BadRequest(400), Unauthorized(401), NotFound(404), Conflict(409)
     {
         await WriteErrorAsync(context, ApiResponse.Fail(ex.StatusCode, error: ex.Message));
     }
@@ -414,10 +530,11 @@ private static async Task WriteErrorAsync(HttpContext context, ApiResponse respo
 | Situation | Who produces the envelope |
 |---|---|
 | Endpoint succeeds (`200` / `201`) | Controller returns `ApiResponse.Success(data, message, code)` |
-| Service throws `BadRequestException` / `NotFoundException` / `ConflictException` | `ExceptionHandlingMiddleware` (`catch (AppException)`) |
+| Service throws `BadRequestException` / `UnauthorizedException` / `NotFoundException` / `ConflictException` | `ExceptionHandlingMiddleware` (`catch (AppException)`) |
 | Database unique/FK constraint violation | `ExceptionHandlingMiddleware` (`catch (DbUpdateException)`) -> `409` |
 | Unexpected exception | `ExceptionHandlingMiddleware` (`catch (Exception)`) -> `500` |
 | DataAnnotations / JSON body / model binding errors | `InvalidModelStateResponseFactory` in `Program.cs` -> `ApiResponse.Fail(400, "Validation failed.", joinedErrors)` |
+| Missing/invalid/expired token (`401`), wrong role (`403`) | JWT authentication/authorization leaves an empty 401/403 -> `app.UseStatusCodePages(...)` -> `ApiResponse.Fail(response.StatusCode)` |
 | Unknown route or `{id:int}` mismatch (`404`), wrong verb (`405`), wrong `Content-Type` (`415`) | `app.UseStatusCodePages(...)` -> `ApiResponse.Fail(response.StatusCode)` |
 
 Why `UseStatusCodePages` is needed: those framework errors normally produce an **empty body**.
@@ -435,17 +552,18 @@ builder.Services.AddControllers()
 var app = builder.Build();
 
 app.UseCustomExceptionHandling();                      // 1. exceptions -> ApiResponse
-app.UseStatusCodePages(async statusCodeContext =>      // 2. empty 404/405/415 -> ApiResponse
+app.UseStatusCodePages(async statusCodeContext =>      // 2. empty 401/403/404/405/415 -> ApiResponse
 {
     var response = statusCodeContext.HttpContext.Response;
     await response.WriteAsJsonAsync(ApiResponse.Fail(response.StatusCode));
 });
+// ... Swagger, UseAuthentication(), UseAuthorization(), MapControllers() ...
 ```
 
 Middleware order matters: `UseCustomExceptionHandling()` is registered **before** the status-code
-pages, Swagger and `MapControllers()`, so it wraps the whole pipeline. In the `try/catch` chain,
-`AppException` is caught before the general `Exception`, and specific first (`AppException` ->
-`DbUpdateException` -> `Exception`).
+pages, authentication/authorization, Swagger and `MapControllers()`, so it wraps the whole pipeline.
+In the `try/catch` chain, `AppException` is caught before the general `Exception`, and specific first
+(`AppException` -> `DbUpdateException` -> `Exception`).
 
 ---
 
@@ -522,6 +640,10 @@ entity.HasOne<User>()
 ---
 
 ## 6. Endpoint Flows — Step by Step
+
+> **Authorization:** `UserController` is `[AllowAnonymous]` (AddUser and Login need no token).
+> `CustomerController` is `[Authorize(Roles = "agent")]`, so every customer request must send
+> `Authorization: Bearer <accessToken>` from an Agent login. No/invalid token → `401`; Admin token → `403`.
 
 ### 6.1 Add User (`POST /api/User/AddUser`)
 
@@ -797,17 +919,41 @@ turns into `404 Not Found`:
 
 ---
 
-### 6.6 Get Customers By Agent (`GET /api/Customer/GetCustomerAgentBy/{agentId}`)
+### 6.6 Get My Customers — agent id from token (`GET /api/Customer/GetCustomerAgentBy`)
 
 ```
-GET /api/Customer/GetCustomerAgentBy/2 → CustomerController.GetCustomerAgentBy
-    → CustomerService.GetCustomerAgentByAsync → validate agent → CustomerRepository.GetByAgentAsync
-    → SELECT ... WHERE AgentId = @AgentId ORDER BY Id → List<CustomerResponse>
+GET /api/Customer/GetCustomerAgentBy  +  Authorization: Bearer <agent token>
+    → JWT authentication validates signature/issuer/audience/expiry
+    → [Authorize(Roles = "agent")] checks the "role" claim
+    → CustomerController.GetCustomerAgentBy()
+         int agentId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)); // "sub" claim → Users.Id
+    → CustomerService.GetCustomerAgentByAsync(agentId)
+         → validate agent (exists, RoleId = 2, active)
+         → CustomerRepository.GetByAgentAsync(agentId)
+    → SELECT ... FROM Customers WHERE AgentId = @AgentId ORDER BY Id
+    → List<CustomerResponse> inside ApiResponse
 ```
 
-- agent not found → `404` (`NotFoundException`)
-- user exists but is Admin (`RoleId != 2`) → `400` (`BadRequestException`)
-- valid agent with no customers → `200 OK` with `"data": []`
+There is **no `agentId` in the URL** anymore. The agent id is taken from the signed token, so an
+Agent A cannot fetch Agent B's customers by editing the request. Example: Agent 1 logs in, their
+token has `"sub": "2"`; calling this endpoint returns only customers where `AgentId = 2`.
+
+Controller:
+
+```csharp
+[HttpGet("GetCustomerAgentBy")]
+public async Task<ActionResult<ApiResponse>> GetCustomerAgentBy()
+{
+    string? userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+    if (!int.TryParse(userId, out int agentId))
+        throw new UnauthorizedException("User id is missing from the access token.");
+
+    var list = await _customerService.GetCustomerAgentByAsync(agentId);
+    return Ok(ApiResponse.Success(list, "Agent customers fetched successfully."));
+}
+```
+
+Repository query (unchanged):
 
 ```csharp
 public Task<List<Customer>> GetByAgentAsync(int agentId)
@@ -816,6 +962,164 @@ public Task<List<Customer>> GetByAgentAsync(int agentId)
                    .OrderBy(c => c.Id)
                    .ToListAsync();
 ```
+
+Possible results:
+
+| Situation | Status | Envelope |
+|---|---|---|
+| Agent token, owns customers | `200` | `{ message: "Agent customers fetched successfully.", error: null, code: 200, data: [ ... ] }` |
+| Agent token, no customers | `200` | same, `data: []` |
+| No token / invalid / expired token | `401` | `{ message: "Unauthorized.", error: "Unauthorized.", code: 401, data: null }` |
+| Admin token (`role: "admin"`) | `403` | `{ message: "Forbidden.", error: "Forbidden.", code: 403, data: null }` |
+| Agent id in token missing from DB | `404` | `{ message: "Resource not found.", error: "Agent 2 not found.", code: 404, data: null }` |
+| Agent exists but was deactivated or is not an Agent | `400` | `{ message: "Bad request.", error: "Agent 2 is inactive.", code: 400, data: null }` |
+
+---
+
+### 6.7 Login — generate JWT access token (`POST /api/User/Login`)
+
+```
+LoginRequest (email, password)
+   → UserController.Login
+   → IUserService → UserService.LoginAsync
+        → UserRepository.GetByEmailAsync(email)  (Users JOIN Roles, AsNoTracking)
+        → PasswordHasher.Verify(password, user.PasswordHash)
+        → check user.IsActive
+        → role = user.Role.Name.ToLowerInvariant()  ("agent" / "admin")
+        → JwtTokenHelper.GenerateAccessToken(user, role, jwtSettings)
+        → LoginResponse.From(user, role, token, expiresAt)
+   → ApiResponse.Success(loginResponse, "Login successful.", 200)
+```
+
+**Request** (`POST /api/User/Login`, no Authorization header needed)
+
+```json
+{
+  "email": "agent1@erecharge.in",
+  "password": "Agent@123"
+}
+```
+
+**`Models/DTOs/LoginRequest.cs`**:
+
+```csharp
+public class LoginRequest
+{
+    [Required(ErrorMessage = "Email is required.")]
+    [EmailAddress(ErrorMessage = "Enter a valid email address.")]
+    [StringLength(200)]
+    public string Email { get; set; } = string.Empty;
+
+    [Required(ErrorMessage = "Password is required.")]
+    [StringLength(100)]
+    public string Password { get; set; } = string.Empty;
+}
+```
+
+**`Services/UserService.cs` — login logic**:
+
+```csharp
+public async Task<LoginResponse> LoginAsync(LoginRequest request)
+{
+    if (request is null) throw new BadRequestException("Login details are required.");
+
+    string email = ValidationHelper.CleanEmail(request.Email);
+    if (email.Length == 0) throw new BadRequestException("Email is required.");
+    if (string.IsNullOrWhiteSpace(request.Password))
+        throw new BadRequestException("Password is required.");
+
+    // Same error for "email not found" and "wrong password" so we do not reveal which emails exist.
+    User? user = await users.GetByEmailAsync(email);
+    if (user is null || !PasswordHasher.Verify(request.Password, user.PasswordHash))
+        throw new UnauthorizedException("Invalid email or password.");
+
+    if (!user.IsActive)
+        throw new UnauthorizedException("User account is inactive.");
+
+    if (user.Role is null)
+        throw new InvalidOperationException("User role is not configured.");
+
+    string role = user.Role.Name.ToLowerInvariant();       // "agent" / "admin"
+    (string accessToken, DateTime expiresAt) =
+        JwtTokenHelper.GenerateAccessToken(user, role, jwtSettings);
+
+    return LoginResponse.From(user, role, accessToken, expiresAt);
+}
+```
+
+**`Repositories/UserRepository.cs` — login query**:
+
+```csharp
+public Task<User?> GetByEmailAsync(string email)
+    => db.Users.AsNoTracking()
+               .Include(u => u.Role)
+               .FirstOrDefaultAsync(u => u.Email == email);
+```
+
+**`Models/DTOs/LoginResponse.cs`**:
+
+```csharp
+public class LoginResponse
+{
+    public string AccessToken { get; set; } = string.Empty;
+    public string TokenType { get; set; } = "Bearer";
+    public DateTime ExpiresAt { get; set; }
+    public string Role { get; set; } = string.Empty;
+    public UserResponse User { get; set; } = new();
+
+    public static LoginResponse From(User user, string role, string accessToken, DateTime expiresAt) => new()
+    {
+        AccessToken = accessToken,
+        TokenType = "Bearer",
+        ExpiresAt = expiresAt,
+        Role = role,
+        User = UserResponse.From(user)
+    };
+}
+```
+
+**Success response (`200 OK`)** — token shortened here for readability:
+
+```json
+{
+  "message": "Login successful.",
+  "error": null,
+  "code": 200,
+  "data": {
+    "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIyIiwicm9sZSI6ImFnZW50IiwiZXhwIjoxNzk4NTYxNTgxfQ.signature",
+    "tokenType": "Bearer",
+    "expiresAt": "2026-12-29T16:26:21.051126Z",
+    "role": "agent",
+    "user": {
+      "id": 2,
+      "name": "Ravi Kumar",
+      "email": "agent1@erecharge.in",
+      "roleId": 2,
+      "isActive": true,
+      "createdAt": "2026-12-29T20:55:39.4352442"
+    }
+  }
+}
+```
+
+**Using the token** on any protected endpoint:
+
+```http
+GET /api/Customer/GetCustomerAgentBy HTTP/1.1
+Host: localhost:5137
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+```
+
+**Login failures**
+
+| Situation | Status | `message` | `error` |
+|---|---|---|---|
+| Wrong password or email not registered | `401` | Unauthorized. | Invalid email or password. |
+| Correct password but `IsActive = false` | `401` | Unauthorized. | User account is inactive. |
+| Missing/invalid email or missing password | `400` | Validation failed. | field validation message(s) |
+
+Login errors use `UnauthorizedException` (`401`), which the global middleware converts to
+`ApiResponse.Fail(401, error: ex.Message)`.
 
 ---
 

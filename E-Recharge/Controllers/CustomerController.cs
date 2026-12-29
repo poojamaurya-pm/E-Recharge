@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using E_Recharge.Exceptions;
 using E_Recharge.Models.DTOs;
 using E_Recharge.Services.IService;
 using Microsoft.AspNetCore.Authorization;
@@ -12,7 +14,7 @@ namespace E_Recharge.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles ="agent")]
+[Authorize]
 public class CustomerController : ControllerBase
 {
     private readonly ICustomerService _customerService;
@@ -55,10 +57,16 @@ public class CustomerController : ControllerBase
         return Ok(ApiResponse.Success(customer, "Customer fetched successfully."));
     }
 
-    /// <summary>Get Customers of an Agent - GET api/Customer/GetCustomerAgentBy/2</summary>
-    [HttpGet("GetCustomerAgentBy/{agentId:int}")]
-    public async Task<ActionResult<ApiResponse>> GetCustomerAgentBy(int agentId)
+    /// <summary>Get the logged-in Agent's customers from the agent id in their token - GET api/Customer/GetCustomerAgentBy</summary>
+    [HttpGet("GetCustomerAgentBy")]
+    public async Task<ActionResult<ApiResponse>> GetCustomerAgentBy()
     {
+        // Agent id comes from the "sub" claim of the JWT, not from the URL/body,
+        // so an agent can only fetch their own customers.
+        string? userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!int.TryParse(userId, out int agentId))
+            throw new UnauthorizedException("User id is missing from the access token.");
+
         var list = await _customerService.GetCustomerAgentByAsync(agentId);
         return Ok(ApiResponse.Success(list, "Agent customers fetched successfully."));
     }

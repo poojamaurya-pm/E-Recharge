@@ -29,4 +29,12 @@ public class UserController : ControllerBase
         return StatusCode(StatusCodes.Status201Created,
             ApiResponse.Success(created, "User added successfully.", StatusCodes.Status201Created));
     }
+
+    /// <summary>Login and generate a JWT access token - POST api/User/Login</summary>
+    [HttpPost("Login")]
+    public async Task<ActionResult<ApiResponse>> Login([FromBody] LoginRequest request)
+    {
+        var login = await _userService.LoginAsync(request);
+        return Ok(ApiResponse.Success(login, "Login successful."));
+    }
 }
