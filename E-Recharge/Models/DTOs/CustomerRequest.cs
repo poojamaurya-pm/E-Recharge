@@ -1,0 +1,27 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace E_Recharge.Models.DTOs;
+
+/// <summary>Request body for adding (RegisterCustomer) or updating a customer.</summary>
+public class CustomerRequest
+{
+    [Required(ErrorMessage = "Name is required.")]
+    [StringLength(100)]
+    public string Name { get; set; } = string.Empty;
+
+    [Required(ErrorMessage = "Mobile number is required.")]
+    [StringLength(15)]
+    public string MobileNumber { get; set; } = string.Empty;
+
+    [Required(ErrorMessage = "Address is required.")]
+    [StringLength(300)]
+    public string Address { get; set; } = string.Empty;
+
+    [Required(ErrorMessage = "Meter number is required.")]
+    [StringLength(50)]
+    public string MeterNumber { get; set; } = string.Empty;
+
+    /// <summary>Agent (Users.Id where RoleId = 2) that owns this customer.</summary>
+    [Range(1, int.MaxValue, ErrorMessage = "AgentId is required.")]
+    public int AgentId { get; set; }
+}

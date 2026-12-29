@@ -1,0 +1,59 @@
+@host = http://localhost:5137
+
+# Every response uses the standard envelope:
+# { "message": "...", "error": null | "...", "code": 201, "data": { ... } | null }
+
+### 1. Add User - Admin (roleId 1). On a fresh database this becomes Id 1.
+POST {{host}}/api/User/AddUser
+Content-Type: application/json
+
+{
+  "name": "System Admin",
+  "email": "admin@erecharge.in",
+  "password": "Admin@123",
+  "roleId": 1
+}
+
+### 2. Add User - Agent (roleId 2). On a fresh database this becomes Id 2.
+POST {{host}}/api/User/AddUser
+Content-Type: application/json
+
+{
+  "name": "Ravi Kumar",
+  "email": "agent1@erecharge.in",
+  "password": "Agent@123",
+  "roleId": 2
+}
+
+### 3. Add Customer (RegisterCustomer) - agentId = the Agent's User Id (2 on a fresh DB)
+POST {{host}}/api/Customer/RegisterCustomer
+Content-Type: application/json
+
+{
+  "name": "Asha Sharma",
+  "mobileNumber": "9876543210",
+  "address": "12 MG Road, Pune",
+  "meterNumber": "MTR-1001",
+  "agentId": 2
+}
+
+### 4. Update Customer - PUT api/Customer/UpdateCustomer/1
+PUT {{host}}/api/Customer/UpdateCustomer/1
+Content-Type: application/json
+
+{
+  "name": "Asha Sharma",
+  "mobileNumber": "9876543210",
+  "address": "99 New Road, Pune",
+  "meterNumber": "MTR-1001",
+  "agentId": 2
+}
+
+### 5. Get All Customers
+GET {{host}}/api/Customer/GetAllCustomer
+
+### 6. Get Customer By Id
+GET {{host}}/api/Customer/GetCustomerById/1
+
+### 7. Get Customers By Agent - all customers owned by Agent 2
+GET {{host}}/api/Customer/GetCustomerAgentBy/2
