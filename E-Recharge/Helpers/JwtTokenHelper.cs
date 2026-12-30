@@ -23,6 +23,29 @@ public static class JwtTokenHelper
             new("role", role)
         };
 
+        return CreateToken(claims, settings);
+    }
+
+    /// <summary>Creates a JWT for a logged-in customer (role "customer").</summary>
+    public static (string Token, DateTime ExpiresAt) GenerateCustomerAccessToken(
+        Customer customer, JwtSettings settings)
+    {
+        var claims = new List<Claim>
+        {
+            new(JwtRegisteredClaimNames.Sub, customer.Id.ToString()),
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new(JwtRegisteredClaimNames.UniqueName, customer.Name),
+            new("role", "customer"),
+            new("mobile_number", customer.MobileNumber),
+            new("meter_number", customer.MeterNumber)
+        };
+
+        return CreateToken(claims, settings);
+    }
+
+    private static (string Token, DateTime ExpiresAt) CreateToken(
+        List<Claim> claims, JwtSettings settings)
+    {
         var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.Key));
         var credentials = new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256);
         DateTime expiresAt = DateTime.UtcNow.AddMinutes(settings.ExpiryMinutes);

@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace E_Recharge.Data;
 
-/// <summary>EF Core database context for the E-Recharge API (Customers, Users, Roles).</summary>
+/// <summary>EF Core database context for the E-Recharge API (Customers, Users, Roles, MeterReadings, WalletTransactions).</summary>
 public class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
@@ -11,6 +11,8 @@ public class AppDbContext : DbContext
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<User> Users => Set<User>();
     public DbSet<Role> Roles => Set<Role>();
+    public DbSet<MeterReading> MeterReadings => Set<MeterReading>();
+    public DbSet<WalletTransaction> WalletTransactions => Set<WalletTransaction>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -35,9 +37,50 @@ public class AppDbContext : DbContext
             entity.Property(c => c.CreatedAt).HasDefaultValueSql("SYSDATETIME()");
 
             // Each customer belongs to one Agent (Users.Id where RoleId = 2).
-            entity.HasOne<User>()
+            entity.HasOne(c => c.Agent)
                   .WithMany()
                   .HasForeignKey(c => c.AgentId)
+                  .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // ---------------- MeterReadings ----------------
+        modelBuilder.Entity<MeterReading>(entity =>
+        {
+            entity.ToTable("MeterReadings");
+            entity.HasKey(r => r.Id);
+
+            entity.Property(r => r.PreviousReading).HasColumnType("decimal(18,3)");
+            entity.Property(r => r.CurrentReading).HasColumnType("decimal(18,3)");
+            entity.Property(r => r.UnitsConsumed).HasColumnType("decimal(18,3)");
+            entity.Property(r => r.AmountCharged).HasColumnType("decimal(18,2)");
+            entity.Property(r => r.ReadingDate).HasDefaultValueSql("SYSDATETIME()");
+
+            // Each meter reading belongs to one Customer.
+            entity.HasOne(r => r.Customer)
+                  .WithMany()
+                  .HasForeignKey(r => r.CustomerId)
+                  .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // ---------------- WalletTransactions ----------------
+        modelBuilder.Entity<WalletTransaction>(entity =>
+        {
+            entity.ToTable("WalletTransactions");
+            entity.HasKey(t => t.Id);
+
+            entity.Property(t => t.Type).IsRequired().HasMaxLength(20);
+            entity.Property(t => t.Source).IsRequired().HasMaxLength(20);
+            entity.Property(t => t.Amount).HasColumnType("decimal(18,2)");
+            entity.Property(t => t.UnitsConsumed).HasColumnType("decimal(18,3)");
+            entity.Property(t => t.ReferenceNumber).IsRequired().HasMaxLength(100);
+            entity.HasIndex(t => t.ReferenceNumber).IsUnique();
+            entity.Property(t => t.Description).HasMaxLength(300);
+            entity.Property(t => t.CreatedAt).HasDefaultValueSql("SYSDATETIME()");
+
+            // Each wallet transaction belongs to one Customer.
+            entity.HasOne(t => t.Customer)
+                  .WithMany()
+                  .HasForeignKey(t => t.CustomerId)
                   .OnDelete(DeleteBehavior.Restrict);
         });
 

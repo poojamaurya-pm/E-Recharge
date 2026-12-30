@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text;
 using E_Recharge.Data;
 using E_Recharge.Helpers;
@@ -8,6 +9,7 @@ using E_Recharge.Services;
 using E_Recharge.Services.IService;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -65,15 +67,25 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-// Database configuration: SQL Server + EF Core DbContext.
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+// Database configuration: repositories use Dapper with SQL Server (Microsoft.Data.SqlClient).
+string connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? throw new InvalidOperationException("Connection string 'DefaultConnection' is missing.");
+builder.Services.AddScoped<IDbConnection>(_ => new SqlConnection(connectionString));
 
-// Dependency injection: Controller -> Service -> Repository -> DbContext.
+// AppDbContext is kept only for EF Core migrations (dotnet ef database update);
+// repositories do not use it for database operations.
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlServer(connectionString));
+
+// Dependency injection: Controller -> Service -> Repository (Dapper) -> SQL Server.
+builder.Services.AddHttpContextAccessor();          // lets CurrentUserHelper read the JWT user in services
+builder.Services.AddScoped<CurrentUserHelper>();
 builder.Services.AddScoped<ICustomerRepository, CustomerRepository>();
 builder.Services.AddScoped<ICustomerService, CustomerService>();
 builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<IUserService, UserService>();
+builder.Services.AddScoped<IRechargeRepository, RechargeRepository>();
+builder.Services.AddScoped<IRechargeService, RechargeService>();
 
 // JWT settings from the "Jwt" section of appsettings.json.
 var jwtSettings = builder.Configuration.GetSection(JwtSettings.SectionName).Get<JwtSettings>()
@@ -120,13 +132,6 @@ app.UseStatusCodePages(async statusCodeContext =>
     var response = statusCodeContext.HttpContext.Response;
     await response.WriteAsJsonAsync(ApiResponse.Fail(response.StatusCode));
 });
-
-// Create the database and tables on first run.
-using (var scope = app.Services.CreateScope())
-{
-    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    db.Database.EnsureCreated();
-}
 
 if (app.Environment.IsDevelopment())
 {

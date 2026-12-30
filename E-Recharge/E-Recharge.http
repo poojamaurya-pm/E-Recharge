@@ -3,15 +3,17 @@
 # Every response uses the standard envelope:
 # { "message": "...", "error": null | "...", "code": 201, "data": { ... } | null }
 #
-# Customer endpoints require an Agent access token:
-#   1) Run "Login - Agent" below.
-#   2) Copy data.accessToken from the response and paste it into @token.
-#   3) Run the customer requests (they send "Authorization: Bearer {{token}}").
-# Without a token: 401. With an Admin token: 403.
+# Roles:  admin  -> AddAgent, GetAllCustomer, Add/Update any Customer (assigns AgentId)
+#         agent  -> RegisterCustomer (agent id from token), GetCustomerAgentBy, Get/Update own Customer
+#
+# Copy the accessToken from each Login response into the matching variable below.
+# No/invalid token -> 401. Wrong role -> 403.
 
-@token = PASTE_AGENT_ACCESS_TOKEN_HERE
+@adminToken = PASTE_ADMIN_ACCESS_TOKEN_HERE
+@agentToken = PASTE_AGENT1_ACCESS_TOKEN_HERE
+@agent2Token = PASTE_AGENT2_ACCESS_TOKEN_HERE
 
-### 1. Add User - Admin (roleId 1). On a fresh database this becomes Id 1.
+### 1. Add User - initial Admin (roleId 1). Existing endpoint, kept anonymous for setup.
 POST {{host}}/api/User/AddUser
 Content-Type: application/json
 
@@ -22,18 +24,38 @@ Content-Type: application/json
   "roleId": 1
 }
 
-### 2. Add User - Agent (roleId 2). On a fresh database this becomes Id 2.
-POST {{host}}/api/User/AddUser
+### 2. Login - Admin. Copy data.accessToken into @adminToken.
+POST {{host}}/api/User/Login
+Content-Type: application/json
+
+{
+  "email": "admin@erecharge.in",
+  "password": "Admin@123"
+}
+
+### 3. Add Agent 1 (Admin only). On a fresh database this becomes Id 2.
+POST {{host}}/api/User/AddAgent
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
   "name": "Ravi Kumar",
   "email": "agent1@erecharge.in",
-  "password": "Agent@123",
-  "roleId": 2
+  "password": "Agent@123"
 }
 
-### 3. Login - Agent. Copy data.accessToken into @token at the top of this file.
+### 4. Add Agent 2 (Admin only). On a fresh database this becomes Id 3.
+POST {{host}}/api/User/AddAgent
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "name": "Meena Joshi",
+  "email": "agent2@erecharge.in",
+  "password": "Agent@456"
+}
+
+### 5. Login - Agent 1. Copy data.accessToken into @agentToken.
 POST {{host}}/api/User/Login
 Content-Type: application/json
 
@@ -42,9 +64,18 @@ Content-Type: application/json
   "password": "Agent@123"
 }
 
-### 4. Add Customer (RegisterCustomer) - requires Agent token. agentId = the Agent's User Id (2 on a fresh DB).
+### 6. Login - Agent 2. Copy data.accessToken into @agent2Token.
+POST {{host}}/api/User/Login
+Content-Type: application/json
+
+{
+  "email": "agent2@erecharge.in",
+  "password": "Agent@456"
+}
+
+### 7. Add Customer - Admin assigns the customer to an Agent (agentId required in body).
 POST {{host}}/api/Customer/RegisterCustomer
-Authorization: Bearer {{token}}
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -55,27 +86,51 @@ Content-Type: application/json
   "agentId": 2
 }
 
-### 5. Update Customer - PUT api/Customer/UpdateCustomer/1
+### 8. Add Customer - Agent 1. Do NOT send agentId; it is taken from @agentToken (any sent value is ignored).
+POST {{host}}/api/Customer/RegisterCustomer
+Authorization: Bearer {{agentToken}}
+Content-Type: application/json
+
+{
+  "name": "Vikram Patel",
+  "mobileNumber": "9876543211",
+  "address": "45 Station Road, Pune",
+  "meterNumber": "MTR-1002"
+}
+
+### 9. Add Customer - Agent 2. Customer is registered under Agent 2's account.
+POST {{host}}/api/Customer/RegisterCustomer
+Authorization: Bearer {{agent2Token}}
+Content-Type: application/json
+
+{
+  "name": "Kiran Shah",
+  "mobileNumber": "9876543214",
+  "address": "8 Hill Road, Pune",
+  "meterNumber": "MTR-2002"
+}
+
+### 10. Update Customer - Agent updates own customer (AgentId in body is ignored).
 PUT {{host}}/api/Customer/UpdateCustomer/1
-Authorization: Bearer {{token}}
+Authorization: Bearer {{agentToken}}
 Content-Type: application/json
 
 {
   "name": "Asha Sharma",
   "mobileNumber": "9876543210",
   "address": "99 New Road, Pune",
-  "meterNumber": "MTR-1001",
-  "agentId": 2
+  "meterNumber": "MTR-1001"
 }
 
-### 6. Get All Customers
-GET {{host}}/api/Customer/GetAllCustomer
-Authorization: Bearer {{token}}
-
-### 7. Get Customer By Id
-GET {{host}}/api/Customer/GetCustomerById/1
-Authorization: Bearer {{token}}
-
-### 8. Get My Customers - agent id is read from the token, so no id is passed in the URL.
+### 11. Get My Customers - Agent only; agent id comes from the token.
 GET {{host}}/api/Customer/GetCustomerAgentBy
-Authorization: Bearer {{token}}
+Authorization: Bearer {{agentToken}}
+
+### 12. Get Customer By Id - Agent can view only own customer (Admin can view any).
+GET {{host}}/api/Customer/GetCustomerById/1
+Authorization: Bearer {{agentToken}}
+
+### 13. Get All Customers - Admin only.
+GET {{host}}/api/Customer/GetAllCustomer
+Authorization: Bearer {{adminToken}}
+

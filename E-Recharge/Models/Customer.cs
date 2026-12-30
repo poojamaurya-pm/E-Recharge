@@ -31,7 +31,7 @@ public class Customer
     public int AgentId { get; set; }
 
     [ForeignKey(nameof(AgentId))]
-    [JsonIgnore]                      // used only for EF joins (e.g. Bills -> Customer -> Agent)
+    [JsonIgnore]                      // navigation property, not serialized in API responses
     public User? Agent { get; set; }
 
     public bool IsActive { get; set; } = true;

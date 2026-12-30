@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace E_Recharge.Controllers;
 
 /// <summary>
-/// User endpoints: Controller -> IUserService -> IUserRepository -> AppDbContext -> SQL Server.
+/// User endpoints: Controller -> IUserService -> IUserRepository -> Dapper -> SQL Server.
 /// AddUser and Login are anonymous; AddAgent is Admin only.
 /// Every response uses the standard ApiResponse envelope: { message, error, code, data }.
 /// </summary>

@@ -1,6 +1,6 @@
 using E_Recharge.Exceptions;
 using E_Recharge.Models.DTOs;
-using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.SqlClient;
 
 namespace E_Recharge.Helpers;
 
@@ -20,9 +20,9 @@ public class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Exception
         {
             await WriteErrorAsync(context, ApiResponse.Fail(ex.StatusCode, error: ex.Message));
         }
-        catch (DbUpdateException ex)               // safety net for unique/FK constraints
+        catch (SqlException ex) when (ex.Number is 2601 or 2627 or 547) // unique/FK constraint
         {
-            logger.LogError(ex, "Database update conflict");
+            logger.LogError(ex, "Database constraint conflict");
             await WriteErrorAsync(context, ApiResponse.Fail(
                 StatusCodes.Status409Conflict, "Conflict.", "The request conflicts with an existing record."));
         }

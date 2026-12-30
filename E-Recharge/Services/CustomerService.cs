@@ -11,8 +11,32 @@ namespace E_Recharge.Services;
 public class CustomerService(
     ICustomerRepository customers,
     IUserRepository users,
-    CurrentUserHelper currentUser) : ICustomerService
+    CurrentUserHelper currentUser,
+    JwtSettings jwtSettings) : ICustomerService
 {
+    /// <summary>Customer login with existing mobile number and meter number; returns a customer JWT.</summary>
+    public async Task<CustomerLoginResponse> LoginAsync(CustomerLoginRequest request)
+    {
+        if (request is null) throw new BadRequestException("Login details are required.");
+
+        string mobileNumber = ValidationHelper.CleanText(request.MobileNumber);
+        string meterNumber = ValidationHelper.CleanUpper(request.MeterNumber);
+        if (mobileNumber.Length == 0) throw new BadRequestException("Mobile number is required.");
+        if (meterNumber.Length == 0) throw new BadRequestException("Meter number is required.");
+
+        Customer? customer = await customers.GetByLoginAsync(mobileNumber, meterNumber);
+        if (customer is null)
+            throw new UnauthorizedException("Invalid mobile number or meter number.");
+
+        if (!customer.IsActive)
+            throw new UnauthorizedException("Customer account is inactive.");
+
+        (string accessToken, DateTime expiresAt) =
+            JwtTokenHelper.GenerateCustomerAccessToken(customer, jwtSettings);
+
+        return CustomerLoginResponse.From(customer, accessToken, expiresAt);
+    }
+
     public async Task<CustomerResponse> RegisterAsync(CustomerRequest request)
     {
         if (request is null) throw new BadRequestException("Customer details are required.");

@@ -32,6 +32,15 @@ public class CustomerController : ControllerBase
         _currentUser = currentUser;
     }
 
+    /// <summary>Customer login - POST api/Customer/Login (Anonymous; mobile number + meter number)</summary>
+    [HttpPost("Login")]
+    [AllowAnonymous]
+    public async Task<ActionResult<ApiResponse>> Login([FromBody] CustomerLoginRequest request)
+    {
+        var login = await _customerService.LoginAsync(request);
+        return Ok(ApiResponse.Success(login, "Customer login successful."));
+    }
+
     /// <summary>Add Customer - POST api/Customer/RegisterCustomer (Admin assigns AgentId; Agent id comes from token)</summary>
     [HttpPost("RegisterCustomer")]
     [Authorize(Roles = "admin,agent")]
