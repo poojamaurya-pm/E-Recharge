@@ -10,36 +10,17 @@ namespace E_Recharge.Services;
 /// <summary>Business logic for adding Admin / Agent login accounts and logging in.</summary>
 public class UserService(IUserRepository users, JwtSettings jwtSettings) : IUserService
 {
-    public async Task<UserResponse> AddUserAsync(AddUserRequest request)
+    public Task<UserResponse> AddUserAsync(AddUserRequest request)
     {
         if (request is null) throw new BadRequestException("User details are required.");
+        return AddUserCoreAsync(request.Name, request.Email, request.Password, request.RoleId);
+    }
 
-        string name = ValidationHelper.CleanText(request.Name);
-        string email = ValidationHelper.CleanEmail(request.Email);
-
-        if (name.Length == 0) throw new BadRequestException("Name is required.");
-        if (email.Length == 0) throw new BadRequestException("Email is required.");
-        ValidationHelper.ValidatePassword(request.Password);
-
-        if (!await users.RoleExistsAsync(request.RoleId))
-            throw new BadRequestException(
-                $"Role {request.RoleId} does not exist. " +
-                $"Use {AppConstants.AdminRoleId} = Admin or {AppConstants.AgentRoleId} = Agent.");
-        if (await users.EmailExistsAsync(email))
-            throw new ConflictException($"A user with email '{email}' already exists.");
-
-        var user = new User
-        {
-            Name = name,
-            Email = email,
-            PasswordHash = PasswordHasher.Hash(request.Password),
-            RoleId = request.RoleId,
-            IsActive = true,
-            CreatedAt = DateTime.Now
-        };
-
-        User created = await users.AddAsync(user);
-        return UserResponse.From(created);
+    /// <summary>Admin-only endpoint: always creates an Agent (RoleId = 2); RoleId is not accepted from the client.</summary>
+    public Task<UserResponse> AddAgentAsync(AddAgentRequest request)
+    {
+        if (request is null) throw new BadRequestException("Agent details are required.");
+        return AddUserCoreAsync(request.Name, request.Email, request.Password, AppConstants.AgentRoleId);
     }
 
     public async Task<LoginResponse> LoginAsync(LoginRequest request)
@@ -62,11 +43,42 @@ public class UserService(IUserRepository users, JwtSettings jwtSettings) : IUser
         if (user.Role is null)
             throw new InvalidOperationException("User role is not configured.");
 
-        // Lower-case role name so it matches [Authorize(Roles = "agent")] on CustomerController.
+        // Lower-case role name so it matches [Authorize(Roles = "admin")] / "agent".
         string role = user.Role.Name.ToLowerInvariant();
         (string accessToken, DateTime expiresAt) =
             JwtTokenHelper.GenerateAccessToken(user, role, jwtSettings);
 
         return LoginResponse.From(user, role, accessToken, expiresAt);
+    }
+
+    /// <summary>Shared user creation for AddUser and AddAgent.</summary>
+    private async Task<UserResponse> AddUserCoreAsync(string nameInput, string emailInput, string password, int roleId)
+    {
+        string name = ValidationHelper.CleanText(nameInput);
+        string email = ValidationHelper.CleanEmail(emailInput);
+
+        if (name.Length == 0) throw new BadRequestException("Name is required.");
+        if (email.Length == 0) throw new BadRequestException("Email is required.");
+        ValidationHelper.ValidatePassword(password);
+
+        if (!await users.RoleExistsAsync(roleId))
+            throw new BadRequestException(
+                $"Role {roleId} does not exist. " +
+                $"Use {AppConstants.AdminRoleId} = Admin or {AppConstants.AgentRoleId} = Agent.");
+        if (await users.EmailExistsAsync(email))
+            throw new ConflictException($"A user with email '{email}' already exists.");
+
+        var user = new User
+        {
+            Name = name,
+            Email = email,
+            PasswordHash = PasswordHasher.Hash(password),
+            RoleId = roleId,
+            IsActive = true,
+            CreatedAt = DateTime.Now
+        };
+
+        User created = await users.AddAsync(user);
+        return UserResponse.From(created);
     }
 }

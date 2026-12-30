@@ -7,8 +7,11 @@ using E_Recharge.Services.IService;
 
 namespace E_Recharge.Services;
 
-/// <summary>Business logic for adding, updating and reading customers.</summary>
-public class CustomerService(ICustomerRepository customers, IUserRepository users) : ICustomerService
+/// <summary>Business logic for adding and updating customers (POST / PUT).</summary>
+public class CustomerService(
+    ICustomerRepository customers,
+    IUserRepository users,
+    CurrentUserHelper currentUser) : ICustomerService
 {
     public async Task<CustomerResponse> RegisterAsync(CustomerRequest request)
     {
@@ -16,7 +19,10 @@ public class CustomerService(ICustomerRepository customers, IUserRepository user
 
         var clean = Normalise(request);
         ValidationHelper.ValidateMobileNumber(clean.MobileNumber);
-        await ValidateAgentAsync(request.AgentId);
+
+        int loggedInUserId = currentUser.GetLoggedInUserId();
+        bool callerIsAdmin = currentUser.IsAdmin();
+        int agentId = await ResolveAgentIdAsync(request.AgentId, loggedInUserId, callerIsAdmin);
 
         if (await customers.MeterNumberExistsAsync(clean.MeterNumber))
             throw new ConflictException($"A customer with meter number '{clean.MeterNumber}' already exists.");
@@ -28,7 +34,7 @@ public class CustomerService(ICustomerRepository customers, IUserRepository user
             MobileNumber = clean.MobileNumber,
             Address = clean.Address,
             MeterNumber = clean.MeterNumber,
-            AgentId = request.AgentId,
+            AgentId = agentId,
             IsActive = true,
             CreatedAt = DateTime.Now
         };
@@ -44,9 +50,16 @@ public class CustomerService(ICustomerRepository customers, IUserRepository user
         Customer existing = await customers.GetByIdAsync(id)
             ?? throw new NotFoundException($"Customer {id} not found.");
 
+        int loggedInUserId = currentUser.GetLoggedInUserId();
+        bool callerIsAdmin = currentUser.IsAdmin();
+
+        // Agents may only manage customers registered under their own account.
+        if (!callerIsAdmin && existing.AgentId != loggedInUserId)
+            throw new ForbiddenException("You can only manage your own customers.");
+
         var clean = Normalise(request);
         ValidationHelper.ValidateMobileNumber(clean.MobileNumber);
-        await ValidateAgentAsync(request.AgentId);
+        int agentId = await ResolveAgentIdAsync(request.AgentId, loggedInUserId, callerIsAdmin);
 
         // Exclude this customer's own row so keeping the same meter number is allowed.
         if (await customers.MeterNumberExistsAsync(clean.MeterNumber, excludeCustomerId: id))
@@ -56,31 +69,11 @@ public class CustomerService(ICustomerRepository customers, IUserRepository user
         existing.MobileNumber = clean.MobileNumber;
         existing.Address = clean.Address;
         existing.MeterNumber = clean.MeterNumber;
-        existing.AgentId = request.AgentId;
+        existing.AgentId = agentId;
         // Id, CreatedAt and IsActive are preserved from the existing row.
 
         Customer updated = await customers.UpdateAsync(existing);
         return CustomerResponse.From(updated);
-    }
-
-    public async Task<List<CustomerResponse>> GetAllAsync()
-    {
-        var list = await customers.GetAllAsync();
-        return list.Select(CustomerResponse.From).ToList();
-    }
-
-    public async Task<CustomerResponse> GetByIdAsync(int id)
-    {
-        Customer customer = await customers.GetByIdAsync(id)
-            ?? throw new NotFoundException($"Customer {id} not found.");
-        return CustomerResponse.From(customer);
-    }
-
-    public async Task<List<CustomerResponse>> GetCustomerAgentByAsync(int agentId)
-    {
-        await ValidateAgentAsync(agentId);
-        var list = await customers.GetByAgentAsync(agentId);
-        return list.Select(CustomerResponse.From).ToList();
     }
 
     /// <summary>Trims text fields and upper-cases the meter number.</summary>
@@ -91,6 +84,29 @@ public class CustomerService(ICustomerRepository customers, IUserRepository user
             ValidationHelper.CleanText(request.Address),
             ValidationHelper.CleanUpper(request.MeterNumber)
         );
+
+    /// <summary>
+    /// Decides which Agent owns the customer.
+    /// Admin: AgentId must be supplied in the request (assign to that Agent).
+    /// Agent: AgentId is always the logged-in user's id from the JWT; any AgentId in the body is ignored.
+    /// </summary>
+    private async Task<int> ResolveAgentIdAsync(int? requestedAgentId, int loggedInUserId, bool callerIsAdmin)
+    {
+        int agentId;
+        if (callerIsAdmin)
+        {
+            if (!requestedAgentId.HasValue || requestedAgentId.Value <= 0)
+                throw new BadRequestException("AgentId is required when an Admin registers or updates a customer.");
+            agentId = requestedAgentId.Value;
+        }
+        else
+        {
+            agentId = loggedInUserId;
+        }
+
+        await ValidateAgentAsync(agentId);
+        return agentId;
+    }
 
     /// <summary>Customer.AgentId must point to an existing, active Agent.</summary>
     private async Task ValidateAgentAsync(int agentId)

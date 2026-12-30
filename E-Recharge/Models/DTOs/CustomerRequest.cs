@@ -20,8 +20,5 @@ public class CustomerRequest
     [Required(ErrorMessage = "Meter number is required.")]
     [StringLength(50)]
     public string MeterNumber { get; set; } = string.Empty;
-
-    /// <summary>Agent (Users.Id where RoleId = 2) that owns this customer.</summary>
-    [Range(1, int.MaxValue, ErrorMessage = "AgentId is required.")]
-    public int AgentId { get; set; }
+    public int? AgentId { get; set; }
 }

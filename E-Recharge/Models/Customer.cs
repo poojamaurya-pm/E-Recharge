@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json.Serialization;
 
 namespace E_Recharge.Models;
 
@@ -27,6 +29,10 @@ public class Customer
     /// <summary>Agent (Users.Id where RoleId = 2) that owns this customer.</summary>
     [Range(1, int.MaxValue, ErrorMessage = "AgentId is required.")]
     public int AgentId { get; set; }
+
+    [ForeignKey(nameof(AgentId))]
+    [JsonIgnore]                      // used only for EF joins (e.g. Bills -> Customer -> Agent)
+    public User? Agent { get; set; }
 
     public bool IsActive { get; set; } = true;
 
